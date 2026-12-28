@@ -4,14 +4,13 @@ version = "0.1.0"
 description = "The reworked character window: character preview, equipment slots, the inventory, and a tab strip with reserved space for future tabs."
 authors = ["Anhelm"]
 license = "MIT"
+license_url = "https://github.com/Anhelm/RuProfile/blob/main/LICENSE"
+homepage = "https://github.com/Anhelm/RuProfile"
+issues = "https://github.com/Anhelm/RuProfile/issues"
 
 api = "0.2"
 side = "both"
 capabilities = ["registries"]
-license_url = "https://github.com/Anhelm/RuProfile/blob/main/LICENSE"
-homepage = "https://github.com/Anhelm/RuProfile"
-issues = "https://github.com/Anhelm/RuProfile/issues"
-side = "both"
 
 [native]
 game = "26.4.1"
