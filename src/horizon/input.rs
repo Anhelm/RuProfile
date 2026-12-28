@@ -1,0 +1,224 @@
+//! Input routing: opening the screen, slot clicks, hotbar swaps, `E` to close.
+//!
+//! The screen-input hooks hand out a read-only host, but `MenuRef::click`
+//! needs `&mut dyn ClientHost`: every interaction is therefore queued at
+//! input time and submitted by the next client tick (one tick of latency,
+//! same as vanilla's own click round-trip). The deferred close (the inventory
+//! key) rides the same queue path.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+
+use crate::core::{press_action, ClickInput, Layout, MenuAction, SCREEN_ID};
+use mod_api::{ClientHost, Flow, MenuClick, ScreenOpening, ScreenView};
+
+/// The inventory key (`E`).
+const INVENTORY_KEY: &str = "key.keyboard.e";
+
+/// The last known window size, refreshed every frame by the render hook.
+static WINDOW_SIZE: Mutex<[f32; 2]> = Mutex::new([854.0, 480.0]);
+/// Menu clicks queued by the input hooks for the next tick.
+static QUEUE: Mutex<Vec<MenuClick>> = Mutex::new(Vec::new());
+/// `E` was pressed on the screen: the next client tick closes it.
+static CLOSE_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+/// Notes the window size from the render pass.
+pub(crate) fn note_size(size: [f32; 2]) {
+    *WINDOW_SIZE.lock().unwrap_or_else(|e| e.into_inner()) = size;
+}
+
+/// Drains the queues into the live menu; the tick hook calls this.
+pub(crate) fn flush(host: &mut dyn ClientHost) {
+    if CLOSE_REQUESTED.swap(false, Ordering::Relaxed) {
+        host.mod_screen_close(SCREEN_ID);
+    }
+    let clicks = std::mem::take(&mut *QUEUE.lock().unwrap_or_else(|e| e.into_inner()));
+    if clicks.is_empty() {
+        return;
+    }
+    if let Some(player) = host.local_player() {
+        if let Some(menu) = player.container_menu(host) {
+            let _ = menu.click(host, &clicks);
+        }
+    }
+}
+
+fn queue(click: MenuClick) {
+    QUEUE
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push(click);
+}
+
+/// Answers `screen_opening`: replaces the player's own inventory screen with
+/// the mod screen. Container screens, the creative screen and stations pass
+/// through untouched.
+pub(crate) fn screen_opening(new: &ScreenView<'_>) -> Option<ScreenOpening> {
+    if new.id == "inventory" && new.menu.is_none() && new.title.is_none() && new.slots == 36 {
+        return Some(ScreenOpening::ModScreen);
+    }
+    None
+}
+
+/// Whether the mod screen is the one open.
+fn is_open(host: &dyn ClientHost) -> bool {
+    host.mod_screen() == Some(SCREEN_ID)
+}
+
+/// The layout, when the mod screen is up (no menu handle here: the queues
+/// carry menu-order indices, resolved against the live menu at flush time).
+fn layout(host: &dyn ClientHost) -> Option<Layout> {
+    if !is_open(host) {
+        return None;
+    }
+    let size = *WINDOW_SIZE.lock().unwrap_or_else(|e| e.into_inner());
+    Some(Layout::new(size))
+}
+
+/// The player-menu storage-index в†’ menu-order mapping, from `slot_kinds`.
+fn slot_map(host: &dyn ClientHost) -> Vec<(u32, usize)> {
+    let Some(player) = host.local_player() else {
+        return Vec::new();
+    };
+    let Some(menu) = player.container_menu(host) else {
+        return Vec::new();
+    };
+    menu.slot_kinds(host)
+        .unwrap_or_default()
+        .into_iter()
+        .enumerate()
+        .filter_map(|(menu_index, kind)| match kind {
+            mod_api::MenuSlotKind::Player(index) => Some((index, menu_index)),
+            _ => None,
+        })
+        .collect()
+}
+
+fn menu_index_of(map: &[(u32, usize)], player_index: u32) -> Option<usize> {
+    map.iter()
+        .find(|(index, _)| *index == player_index)
+        .map(|(_, menu_index)| *menu_index)
+}
+
+/// A mouse press on the screen: slot pickup or quick-move.
+pub(crate) fn mouse_pressed(host: &dyn ClientHost, button: i32, shift: bool, at: [f32; 2]) -> Flow {
+    let Some(layout) = layout(host) else {
+        return Flow::Continue;
+    };
+    if !layout.inside(at) {
+        return Flow::Continue;
+    }
+    if layout.tab_at(at).is_some() {
+        // Reserved tabs do nothing yet (future versions); the active tab is
+        // this screen itself.
+        return Flow::Cancel;
+    }
+    let Some(player_index) = layout.slot_at(at) else {
+        return Flow::Cancel;
+    };
+    let Some(menu_index) = menu_index_of(&slot_map(host), player_index) else {
+        return Flow::Cancel;
+    };
+    let action = press_action(
+        player_index,
+        menu_index,
+        ClickInput {
+            button: if button < 0 { 255 } else { button as u8 },
+            shift,
+        },
+        None,
+    );
+    if let Some(action) = action {
+        match action {
+            MenuAction::Pickup { menu_index, left } => queue(MenuClick::Pickup {
+                slot: Some(menu_index),
+                button: if left {
+                    mod_api::MouseButton::Left
+                } else {
+                    mod_api::MouseButton::Right
+                },
+            }),
+            MenuAction::QuickMove { menu_index } => queue(MenuClick::QuickMove { slot: menu_index }),
+            MenuAction::Swap { menu_index, hotbar } => queue(MenuClick::Swap {
+                slot: menu_index,
+                with: mod_api::SwapWith::Hotbar(hotbar),
+            }),
+            MenuAction::Throw { menu_index, whole_stack } => {
+                queue(MenuClick::Throw { slot: menu_index, whole_stack })
+            }
+        }
+    }
+    Flow::Cancel
+}
+
+/// A mouse release: places a carried stack into the slot under the cursor
+/// (vanilla's pick-up-then-place pattern).
+pub(crate) fn mouse_released(host: &dyn ClientHost, button: i32, at: [f32; 2]) -> Flow {
+    let Some(layout) = layout(host) else {
+        return Flow::Continue;
+    };
+    let Some(player_index) = layout.slot_at(at) else {
+        return Flow::Continue;
+    };
+    let Some(menu_index) = menu_index_of(&slot_map(host), player_index) else {
+        return Flow::Continue;
+    };
+    queue(MenuClick::Pickup {
+        slot: Some(menu_index),
+        button: if button == 0 {
+            mod_api::MouseButton::Left
+        } else {
+            mod_api::MouseButton::Right
+        },
+    });
+    Flow::Continue
+}
+
+/// A key press on the screen: `E` closes (deferred), number keys swap the
+/// hovered slot with a hotbar slot.
+pub(crate) fn key_pressed(host: &dyn ClientHost, key: &str, at: [f32; 2]) -> Flow {
+    let Some(layout) = layout(host) else {
+        return Flow::Continue;
+    };
+    if key == INVENTORY_KEY {
+        CLOSE_REQUESTED.store(true, Ordering::Relaxed);
+        return Flow::Cancel;
+    }
+    let digit = key
+        .strip_prefix("key.keyboard.")
+        .and_then(|rest| rest.parse::<u8>().ok())
+        .filter(|d| (1..=9).contains(d));
+    let Some(digit) = digit else {
+        return Flow::Continue;
+    };
+    let Some(player_index) = layout.slot_at(at) else {
+        return Flow::Continue;
+    };
+    let Some(menu_index) = menu_index_of(&slot_map(host), player_index) else {
+        return Flow::Continue;
+    };
+    queue(MenuClick::Swap {
+        slot: menu_index,
+        with: mod_api::SwapWith::Hotbar(digit - 1),
+    });
+    Flow::Cancel
+}
+
+/// Typed characters: consumed while the screen is open (no text fields yet).
+pub(crate) fn char_typed(_c: char) -> Flow {
+    // The game only delivers typed characters while a screen is open; our
+    // screen has no text fields, so swallow them to keep the game from
+    // reacting.
+    if SCREEN_OPEN.load(Ordering::Relaxed) {
+        Flow::Cancel
+    } else {
+        Flow::Continue
+    }
+}
+
+static SCREEN_OPEN: AtomicBool = AtomicBool::new(false);
+
+/// Notes whether the mod screen is open (from the render hook).
+pub(crate) fn note_open(open: bool) {
+    SCREEN_OPEN.store(open, Ordering::Relaxed);
+}
