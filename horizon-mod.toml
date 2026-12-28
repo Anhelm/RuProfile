@@ -9,7 +9,7 @@ homepage = "https://github.com/Anhelm/RuProfile"
 issues = "https://github.com/Anhelm/RuProfile/issues"
 
 api = "0.2"
-side = "both"
+side = "client"
 capabilities = ["registries"]
 
 [native]
