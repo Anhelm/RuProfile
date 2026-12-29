@@ -90,6 +90,7 @@ pub(crate) fn draw_window(
     let Some(player) = host.local_player() else { return };
     let Some(menu) = player.container_menu(host) else { return };
     let map = slot_map(host, &menu);
+    diagnostics(draw, host, &menu, &map, size);
 
     // The panel and the tab strip.
     draw.draw_menu_background(layout.panel, false);
@@ -135,6 +136,43 @@ pub(crate) fn draw_window(
             let _ = draw.gui_tooltip(&lines, [cursor[0] + 12.0, cursor[1] - 8.0]);
         }
     }
+}
+
+/// One-line diagnostics, printed once per screen open (and then every 300th
+/// frame): what the game gave us, so a wrong-draw report can be pinned down.
+fn diagnostics(
+    draw: &mut dyn DrawContext,
+    host: &dyn ClientHost,
+    menu: &mod_api::MenuRef,
+    map: &[MenuSlot],
+    size: [f32; 2],
+) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static FRAME: AtomicU64 = AtomicU64::new(0);
+    let frame = FRAME.fetch_add(1, Ordering::Relaxed);
+    if frame != 0 && frame % 300 != 1 {
+        return;
+    }
+    let kinds = menu.slot_kinds(host).unwrap_or_default();
+    let player_kinds = kinds
+        .iter()
+        .filter(|kind| matches!(kind, mod_api::MenuSlotKind::Player(_)))
+        .count();
+    let filled = map
+        .iter()
+        .filter_map(|slot| menu.slot(host, slot.menu_index))
+        .filter(|stack| stack.is_some())
+        .count();
+    println!(
+        "ruprofile[diag]: gui={:?} kinds={} player_kinds={} map={} filled={} playing={} screen={:?}",
+        size,
+        kinds.len(),
+        player_kinds,
+        map.len(),
+        filled,
+        host.playing(),
+        host.mod_screen(),
+    );
 }
 
 /// The tooltip lines for the slot under the cursor.

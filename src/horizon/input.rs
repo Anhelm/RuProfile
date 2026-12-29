@@ -70,6 +70,7 @@ pub(crate) fn game_key(host: &mut dyn ClientHost, event: &mut mod_api::InputKeyE
         return;
     }
     // The vanilla inventory never opens; our screen does instead.
+    println!("ruprofile[diag]: E pressed -> mod_screen_open({SCREEN_ID})");
     host.mod_screen_open(SCREEN_ID);
 }
 
