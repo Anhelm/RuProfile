@@ -194,6 +194,7 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
 
     // Diagnostics last, so nothing paints over the line.
     diagnostics(draw, host, menu.as_ref(), &inv, size);
+    probe_dots(draw, size);
 }
 
 /// One-line diagnostics, printed once per screen open (and then every 300th
@@ -210,9 +211,7 @@ fn diagnostics(
     use std::sync::atomic::{AtomicU64, Ordering};
     static FRAME: AtomicU64 = AtomicU64::new(0);
     let frame = FRAME.fetch_add(1, Ordering::Relaxed);
-    if frame != 0 && frame % 300 != 1 {
-        return;
-    }
+    let _ = frame;
     let menu_state = match menu {
         Some(menu) => match menu.slot_kinds(host) {
             Some(kinds) => {
@@ -245,4 +244,21 @@ fn diagnostics(
         host.mod_screen()
     );
     let _ = draw.text(&line, [6.0, 4.0], 0xFFFF_FFFF, true);
+}
+
+/// Three probe dots that pin the coordinate mapping: red at the gui
+/// top-left, green at the gui bottom-right, blue at the gui centre. Where
+/// they land on the screen says whether draws are gui units or physical
+/// pixels.
+fn probe_dots(draw: &mut dyn DrawContext, size: [f32; 2]) {
+    const R: f32 = 6.0;
+    draw.fill([4.0, 16.0, 4.0 + R, 16.0 + R], 0xFFFF_3030);
+    draw.fill(
+        [size[0] - 4.0 - R, size[1] - 4.0 - R, size[0] - 4.0, size[1] - 4.0],
+        0xFF30_FF30,
+    );
+    draw.fill(
+        [size[0] / 2.0 - R, size[1] / 2.0 - R, size[0] / 2.0 + R, size[1] / 2.0 + R],
+        0xFF3050_FF,
+    );
 }

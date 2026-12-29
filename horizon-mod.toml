@@ -1,6 +1,6 @@
 id = "ruprofile"
 name = "RuProfile"
-version = "0.1.4"
+version = "0.1.5"
 description = "The reworked character window: character preview, equipment slots, the inventory, and a tab strip with reserved space for future tabs."
 authors = ["Anhelm"]
 license = "MIT"
