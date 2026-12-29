@@ -36,10 +36,11 @@ pub(crate) fn flush(host: &mut dyn ClientHost) {
     if clicks.is_empty() {
         return;
     }
-    if let Some(player) = host.local_player() {
-        if let Some(menu) = player.container_menu(host) {
-            let _ = menu.click(host, &clicks);
-        }
+    let menu = host.screen_menu().or_else(|| host.local_player().and_then(|player| player.container_menu(host)));
+    if let Some(menu) = menu {
+        let _ = menu.click(host, &clicks);
+    } else {
+        println!("ruprofile[diag]: flush: no menu handle for {} click(s)", clicks.len());
     }
 }
 
@@ -89,7 +90,7 @@ fn layout(host: &dyn ClientHost) -> Option<Layout> {
     Some(Layout::new(size))
 }
 
-/// The player-menu storage-index в†’ menu-order mapping, from `slot_kinds`.
+/// The player-menu storage-index РІвЂ вЂ™ menu-order mapping, from `slot_kinds`.
 fn slot_map(host: &dyn ClientHost) -> Vec<(u32, usize)> {
     let Some(player) = host.local_player() else {
         return Vec::new();

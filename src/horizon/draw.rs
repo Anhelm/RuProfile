@@ -3,7 +3,6 @@
 use crate::core::{layout::Rect, Layout};
 use mod_api::{
     ClientHost, DrawContext, GuiEntity, GuiEntityLook, GuiEntityView, ItemStack, MenuSlotKind,
-    Text,
 };
 
 /// The empty-slot background tint.
@@ -14,6 +13,8 @@ const SLOT_BORDER: u32 = 0xFF3C_3C3C;
 const RESERVED_TINT: u32 = 0xFF8A_8A8A;
 /// The active tab underline.
 const ACTIVE_LINE: u32 = 0xFF55_FFAA;
+/// The diagnostics line tint.
+const DIAG_TINT: u32 = 0xFF55_FFAA;
 
 /// A player-menu slot as the layout sees it: the storage index and its
 /// index in menu order (what `MenuRef::click` takes).
@@ -23,8 +24,7 @@ pub(crate) struct MenuSlot {
     pub menu_index: usize,
 }
 
-/// The player-menu storage-index в†’ menu-order mapping, from `slot_kinds`
-/// (which answers under a mod screen replacing the inventory).
+/// The player-menu storage-index → menu-order mapping, from `slot_kinds`.
 pub(crate) fn slot_map(host: &dyn ClientHost, menu: &mod_api::MenuRef) -> Vec<MenuSlot> {
     menu.slot_kinds(host)
         .unwrap_or_default()
@@ -47,18 +47,34 @@ pub(crate) fn menu_index_of(map: &[MenuSlot], player_index: u32) -> Option<usize
         .map(|slot| slot.menu_index)
 }
 
-/// The stack in storage index `player_index`, via the mapping.
-pub(crate) fn stack_at(
-    host: &dyn ClientHost,
-    menu: &mod_api::MenuRef,
-    map: &[MenuSlot],
-    player_index: u32,
-) -> Option<Option<ItemStack>> {
-    let menu_index = menu_index_of(map, player_index)?;
-    menu.slot(host, menu_index)
+/// The stacks by storage index, read straight from the player's inventory
+/// (no menu handle needed, so drawing works whatever the screen state is).
+pub(crate) fn inventory_map(host: &dyn ClientHost) -> Vec<(u32, Option<ItemStack>)> {
+    let Some(player) = host.local_player() else {
+        return Vec::new();
+    };
+    player
+        .inventory_slots(host)
+        .map(|slots| {
+            slots
+                .into_iter()
+                .map(|(index, stack)| (index, Some(stack)))
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
-/// The carried (cursor) stack.
+/// The stack shown in storage index `player_index`.
+pub(crate) fn stack_in(
+    map: &[(u32, Option<ItemStack>)],
+    player_index: u32,
+) -> Option<&ItemStack> {
+    map.iter()
+        .find(|(index, _)| *index == player_index)
+        .and_then(|(_, stack)| stack.as_ref())
+}
+
+/// The carried (cursor) stack, when a menu handle is available.
 pub(crate) fn carried(host: &dyn ClientHost, menu: &mod_api::MenuRef) -> Option<ItemStack> {
     match menu.carried(host) {
         Some(Some(stack)) => Some(stack),
@@ -79,18 +95,22 @@ fn draw_slot(draw: &mut dyn DrawContext, rect: Rect, stack: Option<&ItemStack>) 
     }
 }
 
-/// Draws the whole reworked window.
-pub(crate) fn draw_window(
-    draw: &mut dyn DrawContext,
-    host: &dyn ClientHost,
-    cursor: [f32; 2],
-) {
+/// Draws the whole reworked window. Nothing early-returns: every stage draws
+/// what it can, so a broken read shows up as a missing part, not an empty
+/// window.
+pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cursor: [f32; 2]) {
     let size = draw.size();
     let layout = Layout::new(size);
-    let Some(player) = host.local_player() else { return };
-    let Some(menu) = player.container_menu(host) else { return };
-    let map = slot_map(host, &menu);
-    diagnostics(draw, host, &menu, &map, size);
+    let player = host.local_player();
+    let inv = inventory_map(host);
+    // The live menu, when the game gives us one (clicks need it; drawing
+    // does not — the inventory is read directly above).
+    let menu = player
+        .as_ref()
+        .and_then(|player| player.container_menu(host))
+        .or_else(|| host.screen_menu());
+    let map = menu.as_ref().map(|menu| slot_map(host, menu));
+    diagnostics(draw, host, menu.as_ref(), &inv, size);
 
     // The panel and the tab strip.
     draw.draw_menu_background(layout.panel, false);
@@ -103,7 +123,11 @@ pub(crate) fn draw_window(
                 ACTIVE_LINE,
             );
         }
-        let label = if active { "Inventory" } else { crate::core::reserved_label() };
+        let label = if active {
+            "Inventory"
+        } else {
+            crate::core::reserved_label()
+        };
         let tint = if active { 0xFFEE_EEEE } else { RESERVED_TINT };
         let width = draw.text_width(label);
         let center = [
@@ -114,37 +138,49 @@ pub(crate) fn draw_window(
     }
 
     // The character preview, following the mouse like vanilla's.
-    let _ = draw.entity(
-        &GuiEntity::Existing(player.entity()),
-        GuiEntityView::new(layout.player_box, 30.0, 0.0625, GuiEntityLook::At(cursor)),
-    );
+    if let Some(player) = &player {
+        let _ = draw.entity(
+            &GuiEntity::Existing(player.entity()),
+            GuiEntityView::new(layout.player_box, 30.0, 0.0625, GuiEntityLook::At(cursor)),
+        );
+    }
 
     // Equipment and inventory slots.
     for slot in &layout.slots {
-        let stack = stack_at(host, &menu, &map, slot.player_index);
-        draw_slot(draw, slot.rect, stack.as_ref().and_then(|s| s.as_ref()));
+        let stack = stack_in(&inv, slot.player_index);
+        draw_slot(draw, slot.rect, stack);
     }
 
     // The carried stack at the cursor.
-    if let Some(stack) = carried(host, &menu) {
-        draw.gui_draw_item_with(&stack, [cursor[0] - 8.0, cursor[1] - 8.0], None);
+    if let Some(menu) = &menu {
+        if let Some(stack) = carried(host, menu) {
+            draw.gui_draw_item_with(&stack, [cursor[0] - 8.0, cursor[1] - 8.0], None);
+        }
     }
 
-    // The tooltip for the slot under the cursor.
-    if let Some(player_index) = layout.slot_at(cursor) {
-        if let Some(lines) = tooltip_for(host, &menu, &map, player_index) {
-            let _ = draw.gui_tooltip(&lines, [cursor[0] + 12.0, cursor[1] - 8.0]);
+    // The tooltip for the slot under the cursor (needs the menu for the name).
+    if let Some(menu) = &menu {
+        if let Some(player_index) = layout.slot_at(cursor) {
+            if let Some(menu_index) = menu_index_of(map.as_deref().unwrap_or(&[]), player_index) {
+                if let Some(Some(stack)) = menu.slot(host, menu_index) {
+                    if let Ok(name) = host.hover_name_text(&stack) {
+                        let _ = draw.gui_tooltip(&[name], [cursor[0] + 12.0, cursor[1] - 8.0]);
+                    }
+                }
+            }
         }
     }
 }
 
 /// One-line diagnostics, printed once per screen open (and then every 300th
 /// frame): what the game gave us, so a wrong-draw report can be pinned down.
+/// The same line is drawn on the window itself, so the player can read it
+/// without the launcher console.
 fn diagnostics(
     draw: &mut dyn DrawContext,
     host: &dyn ClientHost,
-    menu: &mod_api::MenuRef,
-    map: &[MenuSlot],
+    menu: Option<&mod_api::MenuRef>,
+    inv: &[(u32, Option<ItemStack>)],
     size: [f32; 2],
 ) {
     use std::sync::atomic::{AtomicU64, Ordering};
@@ -153,36 +189,38 @@ fn diagnostics(
     if frame != 0 && frame % 300 != 1 {
         return;
     }
-    let kinds = menu.slot_kinds(host).unwrap_or_default();
-    let player_kinds = kinds
-        .iter()
-        .filter(|kind| matches!(kind, mod_api::MenuSlotKind::Player(_)))
-        .count();
-    let filled = map
-        .iter()
-        .filter_map(|slot| menu.slot(host, slot.menu_index))
-        .filter(|stack| stack.is_some())
-        .count();
+    let menu_state = match menu {
+        Some(menu) => match menu.slot_kinds(host) {
+            Some(kinds) => {
+                let player_kinds = kinds
+                    .iter()
+                    .filter(|kind| matches!(kind, MenuSlotKind::Player(_)))
+                    .count();
+                format!("menu={} kinds={} player={}", kinds.len(), player_kinds, kinds.len())
+            }
+            None => "menu=Some(kinds=None)".to_owned(),
+        },
+        None => "menu=None".to_owned(),
+    };
+    let filled = inv.iter().filter(|(_, stack)| stack.is_some()).count();
     println!(
-        "ruprofile[diag]: gui={:?} kinds={} player_kinds={} map={} filled={} playing={} screen={:?}",
+        "ruprofile[diag]: gui={:?} {} inv={} filled={} playing={} screen={:?}",
         size,
-        kinds.len(),
-        player_kinds,
-        map.len(),
+        menu_state,
+        inv.len(),
         filled,
         host.playing(),
         host.mod_screen(),
     );
-}
-
-/// The tooltip lines for the slot under the cursor.
-fn tooltip_for(
-    host: &dyn ClientHost,
-    menu: &mod_api::MenuRef,
-    map: &[MenuSlot],
-    player_index: u32,
-) -> Option<Vec<Text>> {
-    let stack = stack_at(host, menu, map, player_index)??;
-    let name = host.hover_name_text(&stack).ok()?;
-    Some(vec![name])
+    let line = format!(
+        "diag: gui {:.0}x{:.0} | {} | inv {} | filled {} | screen {:?}",
+        size[0],
+        size[1],
+        menu_state,
+        inv.len(),
+        filled,
+        host.mod_screen()
+    );
+    let x = crate::core::layout::panel_rect(size)[0] + 4.0;
+    let _ = draw.text(&line, [x, 4.0], DIAG_TINT, false);
 }
