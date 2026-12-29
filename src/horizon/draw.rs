@@ -105,14 +105,22 @@ pub(crate) fn carried(host: &dyn ClientHost, menu: &mod_api::MenuRef) -> Option<
     }
 }
 
+/// `fill` takes `[x, y, width, height]`; the layout speaks in corner rects.
+/// This converts one to the other, the only place the two vocabularies meet.
+fn wh(rect: Rect) -> [f32; 4] {
+    [rect[0], rect[1], rect[2] - rect[0], rect[3] - rect[1]]
+}
+
 /// Draws one 16 px slot box with its stack.
 fn draw_slot(draw: &mut dyn DrawContext, rect: Rect, stack: Option<&ItemStack>) {
     draw.fill(rect, SLOT_BG);
     let [x0, y0, x1, y1] = rect;
-    draw.fill([x0, y0, x1, y0 + 1.0], SLOT_BORDER);
-    draw.fill([x0, y1 - 1.0, x1, y1], SLOT_BORDER);
-    draw.fill([x0, y0, x0 + 1.0, y1], SLOT_BORDER);
-    draw.fill([x1 - 1.0, y0, x1, y1], SLOT_BORDER);
+    let w = x1 - x0;
+    let h = y1 - y0;
+    draw.fill([x0, y0, w, 1.0], SLOT_BORDER);
+    draw.fill([x0, y1 - 1.0, w, 1.0], SLOT_BORDER);
+    draw.fill([x0, y0, 1.0, h], SLOT_BORDER);
+    draw.fill([x1 - 1.0, y0, 1.0, h], SLOT_BORDER);
     if let Some(stack) = stack {
         draw.gui_draw_item_with(stack, [x0, y0], None);
     }
@@ -133,13 +141,13 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
         .and_then(|player| player.container_menu(host))
         .or_else(|| host.screen_menu());
     // The panel and the tab strip.
-    draw.draw_menu_background(layout.panel, false);
+    draw.draw_menu_background(wh(layout.panel), false);
     for (index, tab) in layout.tabs.iter().enumerate() {
         let active = index == 0;
-        draw.fill(tab.rect, if active { 0xFF2B_2B2B } else { 0xFF1B_1B1B });
+        draw.fill(wh(tab.rect), if active { 0xFF2B_2B2B } else { 0xFF1B_1B1B });
         if active {
             draw.fill(
-                [tab.rect[0], tab.rect[3] - 2.0, tab.rect[2], tab.rect[3]],
+                [tab.rect[0], tab.rect[3] - 2.0, tab.rect[2] - tab.rect[0], 2.0],
                 ACTIVE_LINE,
             );
         }
@@ -194,7 +202,6 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
 
     // Diagnostics last, so nothing paints over the line.
     diagnostics(draw, host, menu.as_ref(), &inv, size);
-    probe_dots(draw, size);
 }
 
 /// One-line diagnostics, printed once per screen open (and then every 300th
@@ -244,21 +251,4 @@ fn diagnostics(
         host.mod_screen()
     );
     let _ = draw.text(&line, [6.0, 4.0], 0xFFFF_FFFF, true);
-}
-
-/// Three probe dots that pin the coordinate mapping: red at the gui
-/// top-left, green at the gui bottom-right, blue at the gui centre. Where
-/// they land on the screen says whether draws are gui units or physical
-/// pixels.
-fn probe_dots(draw: &mut dyn DrawContext, size: [f32; 2]) {
-    const R: f32 = 6.0;
-    draw.fill([4.0, 16.0, 4.0 + R, 16.0 + R], 0xFFFF_3030);
-    draw.fill(
-        [size[0] - 4.0 - R, size[1] - 4.0 - R, size[0] - 4.0, size[1] - 4.0],
-        0xFF30_FF30,
-    );
-    draw.fill(
-        [size[0] / 2.0 - R, size[1] / 2.0 - R, size[0] / 2.0 + R, size[1] / 2.0 + R],
-        0xFF3050_FF,
-    );
 }
