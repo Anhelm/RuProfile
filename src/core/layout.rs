@@ -203,7 +203,7 @@ pub fn press_action(
 
 /// The tab strip's reserved-label: what a reserved tab shows.
 pub fn reserved_label() -> &'static str {
-    "вЂў"
+    "\u{2022}"
 }
 
 #[cfg(test)]

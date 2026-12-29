@@ -2,7 +2,8 @@
 
 use crate::core::{layout::Rect, Layout};
 use mod_api::{
-    ClientHost, DrawContext, GuiEntity, GuiEntityLook, GuiEntityView, ItemStack, MenuSlotKind,
+    ClientHost, DrawContext, GuiEntity, GuiEntityLook, GuiEntityView, ItemStack, MenuSlotBacking,
+    MenuSlotKind,
 };
 
 /// The empty-slot background tint.
@@ -47,12 +48,34 @@ pub(crate) fn menu_index_of(map: &[MenuSlot], player_index: u32) -> Option<usize
         .map(|slot| slot.menu_index)
 }
 
-/// The stacks by storage index, read straight from the player's inventory
-/// (no menu handle needed, so drawing works whatever the screen state is).
+/// The stacks by storage index. On the client the source is the underlying
+/// menu: `slot_backing` answers `Player(index)` for the inventory menu in
+/// full, and `slot` answers every such slot. The indexed server read is the
+/// fallback (it answers nothing on a client).
 pub(crate) fn inventory_map(host: &dyn ClientHost) -> Vec<(u32, Option<ItemStack>)> {
     let Some(player) = host.local_player() else {
         return Vec::new();
     };
+    let menu = player
+        .container_menu(host)
+        .or_else(|| host.screen_menu());
+    if let Some(menu) = &menu {
+        if let Some(count) = menu.slot_count(host) {
+            let mut out = Vec::new();
+            for index in 0..count {
+                if let Some(MenuSlotBacking::Player(storage)) = menu.slot_backing(host, index) {
+                    match menu.slot(host, index) {
+                        Some(Some(stack)) => out.push((storage as u32, Some(stack))),
+                        Some(None) => out.push((storage as u32, None)),
+                        None => {}
+                    }
+                }
+            }
+            if !out.is_empty() {
+                return out;
+            }
+        }
+    }
     player
         .inventory_slots(host)
         .map(|slots| {
@@ -109,9 +132,6 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
         .as_ref()
         .and_then(|player| player.container_menu(host))
         .or_else(|| host.screen_menu());
-    let map = menu.as_ref().map(|menu| slot_map(host, menu));
-    diagnostics(draw, host, menu.as_ref(), &inv, size);
-
     // The panel and the tab strip.
     draw.draw_menu_background(layout.panel, false);
     for (index, tab) in layout.tabs.iter().enumerate() {
@@ -159,6 +179,7 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
     }
 
     // The tooltip for the slot under the cursor (needs the menu for the name).
+    let map = menu.as_ref().map(|menu| slot_map(host, menu));
     if let Some(menu) = &menu {
         if let Some(player_index) = layout.slot_at(cursor) {
             if let Some(menu_index) = menu_index_of(map.as_deref().unwrap_or(&[]), player_index) {
@@ -170,6 +191,9 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
             }
         }
     }
+
+    // Diagnostics last, so nothing paints over the line.
+    diagnostics(draw, host, menu.as_ref(), &inv, size);
 }
 
 /// One-line diagnostics, printed once per screen open (and then every 300th
@@ -204,12 +228,11 @@ fn diagnostics(
     };
     let filled = inv.iter().filter(|(_, stack)| stack.is_some()).count();
     println!(
-        "ruprofile[diag]: gui={:?} {} inv={} filled={} playing={} screen={:?}",
+        "ruprofile[diag]: gui={:?} {} inv={} filled={} screen={:?}",
         size,
         menu_state,
         inv.len(),
         filled,
-        host.playing(),
         host.mod_screen(),
     );
     let line = format!(
@@ -221,6 +244,5 @@ fn diagnostics(
         filled,
         host.mod_screen()
     );
-    let x = crate::core::layout::panel_rect(size)[0] + 4.0;
-    let _ = draw.text(&line, [x, 4.0], DIAG_TINT, false);
+    let _ = draw.text(&line, [6.0, 4.0], 0xFFFF_FFFF, true);
 }
