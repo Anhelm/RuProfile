@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 use crate::core::{press_action, ClickInput, Layout, MenuAction, SCREEN_ID};
-use mod_api::{ClientHost, Flow, MenuClick, ScreenOpening, ScreenView};
+use mod_api::{ClientHost, Flow, KeyAction, MenuClick, ScreenView};
 
 /// The inventory key (`E`).
 const INVENTORY_KEY: &str = "key.keyboard.e";
@@ -50,14 +50,27 @@ fn queue(click: MenuClick) {
         .push(click);
 }
 
-/// Answers `screen_opening`: replaces the player's own inventory screen with
-/// the mod screen. Container screens, the creative screen and stations pass
-/// through untouched.
-pub(crate) fn screen_opening(new: &ScreenView<'_>) -> Option<ScreenOpening> {
-    if new.id == "inventory" && new.menu.is_none() && new.title.is_none() && new.slots == 36 {
-        return Some(ScreenOpening::ModScreen);
+/// Whether the screen about to open is the vanilla player inventory (the
+/// player's own, no container behind it).
+pub(crate) fn vanilla_inventory(new: &ScreenView<'_>) -> Option<()> {
+    if new.id == "inventory" && new.menu.is_none() && new.title.is_none() {
+        Some(())
+    } else {
+        None
     }
-    None
+}
+
+/// A gameplay key press: `E` opens the reworked window, anything else passes
+/// through.
+pub(crate) fn game_key(host: &mut dyn ClientHost, event: &mut mod_api::InputKeyEvent<'_>) {
+    if event.action != KeyAction::Press || event.key != INVENTORY_KEY || !host.playing() {
+        return;
+    }
+    if host.mod_screen() == Some(SCREEN_ID) {
+        return;
+    }
+    // The vanilla inventory never opens; our screen does instead.
+    host.mod_screen_open(SCREEN_ID);
 }
 
 /// Whether the mod screen is the one open.

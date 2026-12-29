@@ -1,6 +1,6 @@
 [package]
 name = "ruprofile"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2021"
 license = "MIT"
 description = "The reworked character window for Horizon: character preview, equipment slots, the inventory, and a tab strip with reserved space."

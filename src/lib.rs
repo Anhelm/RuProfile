@@ -13,9 +13,9 @@ pub mod core;
 pub mod horizon;
 
 use mod_api::{
-    ClientHost, ClientTickPreEvent, Flow, Hooks, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenOpening,
-    ScreenRenderPostEvent,
+    ClientHost, ClientTickPreEvent, Flow, Hooks, InputKeyEvent, ScreenCharTypedPreEvent,
+    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
+    ScreenOpening, ScreenOpeningEvent, ScreenRenderPostEvent,
 };
 
 /// The RuProfile mod. All state is a couple of atomics (see [`horizon::input`]).
@@ -24,13 +24,22 @@ pub struct RuProfileMod;
 
 #[mod_api::horizon_mod]
 impl Hooks for RuProfileMod {
-    /// The player's own inventory screen opens: show the reworked window.
+    /// The vanilla player inventory never opens: cancelled, so only the
+    /// reworked window (opened by the inventory key below) is seen. Container
+    /// and station screens carry a menu and pass through untouched.
     fn screen_opening(
         &self,
         _host: &dyn mod_api::ClientHost,
-        event: &mut mod_api::ScreenOpeningEvent<'_>,
+        event: &mut ScreenOpeningEvent<'_>,
     ) -> Option<ScreenOpening> {
-        horizon::input::screen_opening(event.new)
+        horizon::input::vanilla_inventory(event.new).map(|_| ScreenOpening::Cancel)
+    }
+
+    /// The inventory key (`E`) in gameplay opens the reworked window (the
+    /// widget-screen example's pattern; `input_key` cannot cancel, which is
+    /// why `screen_opening` cancels the vanilla open above).
+    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
+        horizon::input::game_key(host, event)
     }
 
     /// Draws the reworked window while it is open.
