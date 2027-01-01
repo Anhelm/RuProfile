@@ -36,13 +36,38 @@ pub(crate) fn flush(host: &mut dyn ClientHost) {
     if clicks.is_empty() {
         return;
     }
-    let menu = host.screen_menu().or_else(|| host.local_player().and_then(|player| player.container_menu(host)));
-    if let Some(menu) = menu {
-        let _ = menu.click(host, &clicks);
-    } else {
-        println!("ruprofile[diag]: flush: no menu handle for {} click(s)", clicks.len());
+    let via_screen = host.screen_menu();
+    let via_container = host.local_player().and_then(|p| p.container_menu(host));
+    let menu = via_screen.or(via_container);
+    let Some(menu) = menu else {
+        note(&format!(
+            "flush: no menu handle for {} click(s) (screen_menu None, container_menu None)",
+            clicks.len()
+        ));
+        return;
+    };
+    let result = menu.click(host, &clicks);
+    let carried = menu.carried(host).map(|c| c.is_some()).unwrap_or(false);
+    note(&format!(
+        "flush: submitted {} click(s) via {} result={} carried={}",
+        clicks.len(),
+        if via_screen.is_some() { "screen_menu" } else { "container_menu" },
+        result,
+        carried
+    ));
+}
+
+/// Prints a diagnostic line only when it differs from the previous one (the
+/// diag log would otherwise flood once per frame).
+fn note(line: &str) {
+    let mut last = LAST_DIAG.lock().unwrap_or_else(|e| e.into_inner());
+    if last.as_deref() != Some(line) {
+        println!("ruprofile[click]: {line}");
+        *last = Some(line.to_owned());
     }
 }
+
+static LAST_DIAG: Mutex<Option<String>> = Mutex::new(None);
 
 fn queue(click: MenuClick) {
     QUEUE
@@ -118,10 +143,15 @@ fn menu_index_of(map: &[(u32, usize)], player_index: u32) -> Option<usize> {
 
 /// A mouse press on the screen: slot pickup or quick-move.
 pub(crate) fn mouse_pressed(host: &dyn ClientHost, button: i32, shift: bool, at: [f32; 2]) -> Flow {
+    if !is_open(host) {
+        return Flow::Continue;
+    }
     let Some(layout) = layout(host) else {
+        note("click skip: no layout");
         return Flow::Continue;
     };
     if !layout.inside(at) {
+        note(&format!("click skip: outside at=[{:.0},{:.0}]", at[0], at[1]));
         return Flow::Continue;
     }
     if layout.tab_at(at).is_some() {
@@ -130,9 +160,16 @@ pub(crate) fn mouse_pressed(host: &dyn ClientHost, button: i32, shift: bool, at:
         return Flow::Cancel;
     }
     let Some(player_index) = layout.slot_at(at) else {
+        note(&format!(
+            "click skip: no slot at=[{:.0},{:.0}]",
+            at[0], at[1]
+        ));
         return Flow::Cancel;
     };
     let Some(menu_index) = menu_index_of(&slot_map(host), player_index) else {
+        note(&format!(
+            "click skip: no menu index for player slot {player_index}"
+        ));
         return Flow::Cancel;
     };
     let action = press_action(
@@ -146,47 +183,52 @@ pub(crate) fn mouse_pressed(host: &dyn ClientHost, button: i32, shift: bool, at:
     );
     if let Some(action) = action {
         match action {
-            MenuAction::Pickup { menu_index, left } => queue(MenuClick::Pickup {
-                slot: Some(menu_index),
-                button: if left {
-                    mod_api::MouseButton::Left
-                } else {
-                    mod_api::MouseButton::Right
-                },
-            }),
-            MenuAction::QuickMove { menu_index } => queue(MenuClick::QuickMove { slot: menu_index }),
-            MenuAction::Swap { menu_index, hotbar } => queue(MenuClick::Swap {
-                slot: menu_index,
-                with: mod_api::SwapWith::Hotbar(hotbar),
-            }),
+            MenuAction::Pickup { menu_index, left } => {
+                queue(MenuClick::Pickup {
+                    slot: Some(menu_index),
+                    button: if left {
+                        mod_api::MouseButton::Left
+                    } else {
+                        mod_api::MouseButton::Right
+                    },
+                });
+                note(&format!(
+                    "click queued: Pickup menu_idx={menu_index} player_idx={player_index} {}{}",
+                    if left { "left" } else { "right" },
+                    if shift { " shift" } else { "" }
+                ));
+            }
+            MenuAction::QuickMove { menu_index } => {
+                queue(MenuClick::QuickMove { slot: menu_index });
+                note(&format!(
+                    "click queued: QuickMove menu_idx={menu_index} player_idx={player_index}"
+                ));
+            }
+            MenuAction::Swap { menu_index, hotbar } => {
+                queue(MenuClick::Swap {
+                    slot: menu_index,
+                    with: mod_api::SwapWith::Hotbar(hotbar),
+                });
+                note(&format!(
+                    "click queued: Swap menu_idx={menu_index} with hotbar {hotbar}"
+                ));
+            }
             MenuAction::Throw { menu_index, whole_stack } => {
-                queue(MenuClick::Throw { slot: menu_index, whole_stack })
+                queue(MenuClick::Throw { slot: menu_index, whole_stack });
+                note(&format!(
+                    "click queued: Throw menu_idx={menu_index} whole={whole_stack}"
+                ));
             }
         }
     }
     Flow::Cancel
 }
 
-/// A mouse release: places a carried stack into the slot under the cursor
-/// (vanilla's pick-up-then-place pattern).
-pub(crate) fn mouse_released(host: &dyn ClientHost, button: i32, at: [f32; 2]) -> Flow {
-    let Some(layout) = layout(host) else {
-        return Flow::Continue;
-    };
-    let Some(player_index) = layout.slot_at(at) else {
-        return Flow::Continue;
-    };
-    let Some(menu_index) = menu_index_of(&slot_map(host), player_index) else {
-        return Flow::Continue;
-    };
-    queue(MenuClick::Pickup {
-        slot: Some(menu_index),
-        button: if button == 0 {
-            mod_api::MouseButton::Left
-        } else {
-            mod_api::MouseButton::Right
-        },
-    });
+/// A mouse release: nothing is queued. A container click is one action on the
+/// press (the click packet); queueing a second Pickup here would place the
+/// carried stack straight back into the slot, so a press-and-release looked
+/// like nothing had happened.
+pub(crate) fn mouse_released(_host: &dyn ClientHost, _button: i32, _at: [f32; 2]) -> Flow {
     Flow::Continue
 }
 
