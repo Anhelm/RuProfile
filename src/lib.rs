@@ -15,7 +15,8 @@ pub mod horizon;
 
 use mod_api::{
     ClientHost, ClientTickPreEvent, Flow, Hooks, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
-    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenMouseDraggedPreEvent,
+    ScreenRenderPostEvent,
 };
 
 /// The RuProfile mod.
@@ -49,14 +50,29 @@ impl Hooks for RuProfileMod {
         horizon::input::mouse_pressed(host, event.button, shift, event.screen.mouse)
     }
 
-    /// A mouse release over the open inventory: nothing is queued (a container
-    /// click is one action on the press).
+    /// A mouse release over the open inventory: cancelled, because its press
+    /// was cancelled too (an uncancelled release may leave a stock drag held).
     fn screen_mouse_button_released_pre(
         &self,
         _host: &dyn mod_api::ClientHost,
         _event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
     ) -> Flow {
-        Flow::Continue
+        if _event.screen.id != "inventory" {
+            return Flow::Continue;
+        }
+        Flow::Cancel
+    }
+
+    /// A held-button drag over the open inventory: cancelled with the press.
+    fn screen_mouse_dragged_pre(
+        &self,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut ScreenMouseDraggedPreEvent<'_>,
+    ) -> Flow {
+        if _event.screen.id != "inventory" {
+            return Flow::Continue;
+        }
+        Flow::Cancel
     }
 
     /// A key press over the open inventory: number keys swap the hovered slot

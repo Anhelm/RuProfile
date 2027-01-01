@@ -105,8 +105,11 @@ fn menu_index_of(map: &[(u32, usize)], player_index: u32) -> Option<usize> {
 /// hidden vanilla slots never react.
 pub(crate) fn mouse_pressed(host: &dyn ClientHost, button: i32, shift: bool, at: [f32; 2]) -> Flow {
     let layout = layout();
+    // The opaque backdrop covers the whole screen, so every press is ours:
+    // inside the panel it maps to a slot (or a dead zone), outside the panel
+    // it is a dead zone too. Nothing reaches the hidden vanilla slots.
     if !layout.inside(at) {
-        return Flow::Continue;
+        return Flow::Cancel;
     }
     if layout.tab_at(at).is_some() {
         // Reserved tabs do nothing yet (future versions); the active tab is

@@ -140,6 +140,11 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
         .as_ref()
         .and_then(|player| player.container_menu(host))
         .or_else(|| host.screen_menu());
+    // An opaque full-screen backdrop: the vanilla inventory rendered before
+    // this post hook and would otherwise show around the panel. The world is
+    // covered too — the trade-off for hiding the vanilla visuals without a
+    // hook into the screen's own rendering.
+    draw.fill([0.0, 0.0, size[0], size[1]], 0xFF_0C0C10);
     // The panel and the tab strip.
     draw.draw_menu_background(wh(layout.panel), false);
     for (index, tab) in layout.tabs.iter().enumerate() {

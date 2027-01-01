@@ -1,6 +1,6 @@
 id = "ruprofile"
 name = "RuProfile"
-version = "0.1.10"
+version = "0.1.11"
 description = "The reworked character window: drawn over the vanilla inventory screen, which stays open natively so its menu stays live and slot clicks work."
 authors = ["Anhelm"]
 license = "MIT"
