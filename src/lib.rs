@@ -1,11 +1,12 @@
-//! RuProfile РІР‚вЂќ the reworked character window for Horizon.
+//! RuProfile — the reworked character window for Horizon.
 //!
-//! Pressing the inventory key (`E`/`Р Р€`) opens the mod's own screen instead of
-//! the vanilla inventory: character preview, equipment slots, the full
-//! inventory, and a tab strip with reserved space for future tabs. All slot
-//! interactions run through the real player menu (`MenuRef::click`, queued to
-//! the next tick because the screen input hooks hand out a read-only host),
-//! so prediction and server behaviour stay vanilla.
+//! The vanilla inventory screen opens natively (its menu is therefore live,
+//! which is what makes container clicks accepted), and this mod draws its own
+//! window over it in `screen_render_post`, intercepting clicks and keys in the
+//! `screen_*_pre` hooks: a click inside one of the drawn slot boxes is
+//! cancelled and re-submitted as the container click of the player slot that
+//! box displays. Everything runs through the real player menu, so prediction
+//! and server behaviour stay vanilla.
 
 #![deny(unsafe_code)]
 
@@ -13,81 +14,79 @@ pub mod core;
 pub mod horizon;
 
 use mod_api::{
-    ClientHost, ClientTickPreEvent, Flow, Hooks, InputKeyEvent, ScreenCharTypedPreEvent,
-    ScreenKeyPressedPreEvent, ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent,
-    ScreenOpening, ScreenOpeningEvent, ScreenRenderPostEvent,
+    ClientHost, ClientTickPreEvent, Flow, Hooks, ScreenCharTypedPreEvent, ScreenKeyPressedPreEvent,
+    ScreenMouseButtonPressedPreEvent, ScreenMouseButtonReleasedPreEvent, ScreenRenderPostEvent,
 };
 
-/// The RuProfile mod. All state is a couple of atomics (see [`horizon::input`]).
+/// The RuProfile mod.
 #[derive(Default)]
 pub struct RuProfileMod;
 
 #[mod_api::horizon_mod]
 impl Hooks for RuProfileMod {
-    /// The vanilla player inventory never opens: cancelled, so only the
-    /// reworked window (opened by the inventory key below) is seen. Container
-    /// and station screens carry a menu and pass through untouched.
-    fn screen_opening(
-        &self,
-        _host: &dyn mod_api::ClientHost,
-        event: &mut ScreenOpeningEvent<'_>,
-    ) -> Option<ScreenOpening> {
-        horizon::input::vanilla_inventory(event.new).map(|_| ScreenOpening::Cancel)
-    }
-
-    /// The inventory key (`E`) in gameplay opens the reworked window (the
-    /// widget-screen example's pattern; `input_key` cannot cancel, which is
-    /// why `screen_opening` cancels the vanilla open above).
-    fn input_key(&self, host: &mut dyn ClientHost, event: &mut InputKeyEvent<'_>) {
-        horizon::input::game_key(host, event)
-    }
-
-    /// Draws the reworked window while it is open.
-    fn screen_render_post(&self, host: &dyn ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
-        let open = host.mod_screen() == Some(crate::core::SCREEN_ID);
-        horizon::input::note_open(open);
-        if !open {
+    /// Draws the reworked window over the vanilla inventory screen (the
+    /// vanilla screen opens natively, so its menu is live and clicks work).
+    fn screen_render_post(&self, host: &dyn mod_api::ClientHost, event: &mut ScreenRenderPostEvent<'_>) {
+        if event.screen.id != "inventory" {
             return;
         }
         horizon::input::note_size(event.draw.size());
         horizon::draw::draw_window(&mut *event.draw, host, event.screen.mouse);
     }
 
+    /// A mouse press over the open inventory: when it lands in one of the
+    /// drawn slot boxes, the vanilla click is cancelled and the mapped
+    /// container click is queued (submitted by the next client tick).
     fn screen_mouse_button_pressed_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &dyn mod_api::ClientHost,
         event: &mut ScreenMouseButtonPressedPreEvent<'_>,
     ) -> Flow {
+        if event.screen.id != "inventory" {
+            return Flow::Continue;
+        }
         let shift = event.modifiers & 1 != 0;
         horizon::input::mouse_pressed(host, event.button, shift, event.screen.mouse)
     }
 
+    /// A mouse release over the open inventory: nothing is queued (a container
+    /// click is one action on the press).
     fn screen_mouse_button_released_pre(
         &self,
-        host: &dyn ClientHost,
-        event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
+        _host: &dyn mod_api::ClientHost,
+        _event: &mut ScreenMouseButtonReleasedPreEvent<'_>,
     ) -> Flow {
-        horizon::input::mouse_released(host, event.button, event.screen.mouse)
+        Flow::Continue
     }
 
+    /// A key press over the open inventory: number keys swap the hovered slot
+    /// with a hotbar slot; `E` and everything else passes through (the vanilla
+    /// screen closes itself).
     fn screen_key_pressed_pre(
         &self,
-        host: &dyn ClientHost,
+        host: &dyn mod_api::ClientHost,
         event: &mut ScreenKeyPressedPreEvent<'_>,
     ) -> Flow {
+        if event.screen.id != "inventory" {
+            return Flow::Continue;
+        }
         horizon::input::key_pressed(host, event.key, event.screen.mouse)
     }
 
+    /// Typed characters over the inventory: consumed (the window has no text
+    /// fields yet).
     fn screen_char_typed_pre(
         &self,
-        _host: &dyn ClientHost,
+        _host: &dyn mod_api::ClientHost,
         event: &mut ScreenCharTypedPreEvent<'_>,
     ) -> Flow {
-        horizon::input::char_typed(event.c)
+        if event.screen.id != "inventory" {
+            return Flow::Continue;
+        }
+        Flow::Cancel
     }
 
-    /// Submits the queued clicks and closes the screen when the inventory key
-    /// was pressed.
+    /// Submits the queued clicks to the live inventory menu.
     fn client_tick_pre(&self, host: &mut dyn ClientHost, _event: &mut ClientTickPreEvent) {
         horizon::input::flush(host);
     }

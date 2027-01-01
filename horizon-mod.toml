@@ -1,7 +1,7 @@
 id = "ruprofile"
 name = "RuProfile"
-version = "0.1.9"
-description = "The reworked character window: character preview, equipment slots, the inventory, and a tab strip with reserved space for future tabs."
+version = "0.1.10"
+description = "The reworked character window: drawn over the vanilla inventory screen, which stays open natively so its menu stays live and slot clicks work."
 authors = ["Anhelm"]
 license = "MIT"
 license_url = "https://github.com/Anhelm/RuProfile/blob/main/LICENSE"
