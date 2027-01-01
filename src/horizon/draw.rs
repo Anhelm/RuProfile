@@ -113,7 +113,7 @@ fn wh(rect: Rect) -> [f32; 4] {
 
 /// Draws one 16 px slot box with its stack.
 fn draw_slot(draw: &mut dyn DrawContext, rect: Rect, stack: Option<&ItemStack>) {
-    draw.fill(rect, SLOT_BG);
+    draw.fill(wh(rect), SLOT_BG);
     let [x0, y0, x1, y1] = rect;
     let w = x1 - x0;
     let h = y1 - y0;

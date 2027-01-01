@@ -90,7 +90,9 @@ fn layout(host: &dyn ClientHost) -> Option<Layout> {
     Some(Layout::new(size))
 }
 
-/// The player-menu storage-index РІвЂ вЂ™ menu-order mapping, from `slot_kinds`.
+/// The player-menu storage-index в†’ menu-order mapping, from `slot_backing`
+/// (`slot_kinds` answers `None` for the inventory menu on a client; the
+/// backing read is documented to answer the inventory menu in full there).
 fn slot_map(host: &dyn ClientHost) -> Vec<(u32, usize)> {
     let Some(player) = host.local_player() else {
         return Vec::new();
@@ -98,15 +100,14 @@ fn slot_map(host: &dyn ClientHost) -> Vec<(u32, usize)> {
     let Some(menu) = player.container_menu(host) else {
         return Vec::new();
     };
-    menu.slot_kinds(host)
-        .unwrap_or_default()
-        .into_iter()
-        .enumerate()
-        .filter_map(|(menu_index, kind)| match kind {
-            mod_api::MenuSlotKind::Player(index) => Some((index, menu_index)),
-            _ => None,
-        })
-        .collect()
+    let count = menu.slot_count(host).unwrap_or(0);
+    let mut out = Vec::new();
+    for menu_index in 0..count {
+        if let Some(mod_api::MenuSlotBacking::Player(index)) = menu.slot_backing(host, menu_index) {
+            out.push((index as u32, menu_index));
+        }
+    }
+    out
 }
 
 fn menu_index_of(map: &[(u32, usize)], player_index: u32) -> Option<usize> {
