@@ -140,11 +140,24 @@ pub(crate) fn draw_window(draw: &mut dyn DrawContext, host: &dyn ClientHost, cur
         .as_ref()
         .and_then(|player| player.container_menu(host))
         .or_else(|| host.screen_menu());
-    // An opaque full-screen backdrop: the vanilla inventory rendered before
-    // this post hook and would otherwise show around the panel. The world is
-    // covered too — the trade-off for hiding the vanilla visuals without a
-    // hook into the screen's own rendering.
-    draw.fill([0.0, 0.0, size[0], size[1]], 0xFF_0C0C10);
+    // A semi-transparent dim over the whole screen, vanilla-style: the world
+    // stays visible (monsters included) behind the window. The vanilla
+    // inventory rendered before this post hook; the dim keeps its visuals
+    // from standing out, and the opaque panel underfill below hides the part
+    // that matters (its slots and items, which sit inside our panel's area).
+    draw.fill([0.0, 0.0, size[0], size[1]], 0x78_000000);
+    // An opaque underfill slightly larger than the panel: the vanilla panel
+    // and its slots hide under it even if draw_menu_background is
+    // translucent, and it doubles as the panel's border.
+    draw.fill(
+        [
+            layout.panel[0] - 8.0,
+            layout.panel[1] - 8.0,
+            layout.panel[2] - layout.panel[0] + 16.0,
+            layout.panel[3] - layout.panel[1] + 16.0,
+        ],
+        0xFF_101014,
+    );
     // The panel and the tab strip.
     draw.draw_menu_background(wh(layout.panel), false);
     for (index, tab) in layout.tabs.iter().enumerate() {
@@ -238,14 +251,17 @@ fn diagnostics(
         None => "menu=None".to_owned(),
     };
     let filled = inv.iter().filter(|(_, stack)| stack.is_some()).count();
-    println!(
-        "ruprofile[diag]: gui={:?} {} inv={} filled={} screen={:?}",
-        size,
-        menu_state,
-        inv.len(),
-        filled,
-        host.mod_screen(),
-    );
+    // Console output once per 100 frames (the launcher log would otherwise
+    // flood); the on-screen line stays every frame.
+    if frame % 100 == 0 {
+        println!(
+            "ruprofile[diag]: gui={:?} {} inv={} filled={}",
+            size,
+            menu_state,
+            inv.len(),
+            filled,
+        );
+    }
     let line = format!(
         "diag: gui {:.0}x{:.0} | {} | inv {} | filled {} | screen {:?}",
         size[0],
